@@ -1,5 +1,6 @@
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { getTasksContainer } from "../lib/cosmos";
+import { emptyResponse } from "../lib/http";
 
 export async function BulkDeleteTasks(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
     context.log(`Http function processed request for url "${request.url}"`);
@@ -13,7 +14,7 @@ export async function BulkDeleteTasks(request: HttpRequest, context: InvocationC
             .delete()    
     });
 
-    return { status: 200 };
+    return emptyResponse()
 };
 
 app.http('BulkDeleteTasks', {

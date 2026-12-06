@@ -1,5 +1,7 @@
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { getTasksContainer } from "../lib/cosmos";
+import { Task } from "../types/task";
+import { jsonResponse } from "../lib/http";
 
 export async function GetTask(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
     context.log(`Http function processed request for url "${request.url}"`);
@@ -10,9 +12,9 @@ export async function GetTask(request: HttpRequest, context: InvocationContext):
     const taskContainer = getTasksContainer()
     const task = await taskContainer
         .item(taskId, organizationId)
-        .read()
+        .read<Task>()
 
-    return { jsonBody: task.resource, status: 200 };
+    return jsonResponse<Task>(task.resource)
 };
 
 app.http('GetTask', {

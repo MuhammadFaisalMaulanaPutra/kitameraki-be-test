@@ -1,14 +1,16 @@
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { getTasksContainer } from "../lib/cosmos";
+import { Task } from "../types/task";
+import { jsonResponse } from "../lib/http";
 
 export async function InsertTask(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
-    const body = await request.json();
+    const body = await request.json() as Task;
 
     const taskContainer = getTasksContainer()
     const createdTask = await taskContainer
-        .items.create(body)
+        .items.create<Task>(body)
 
-    return { jsonBody: createdTask.resource, status: 200 };
+    return jsonResponse<Task>(createdTask.resource)
 };
 
 app.http('InsertTask', {

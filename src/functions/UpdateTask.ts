@@ -1,27 +1,30 @@
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { getTasksContainer } from "../lib/cosmos";
+import { Task, UpdateTaskInput } from "../types/task";
+import { PatchOperation } from "@azure/cosmos";
+import { jsonResponse } from "../lib/http";
 
 export async function UpdateTask(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
-    const body = await request.json() as object;
+    const body = await request.json() as UpdateTaskInput;
     const taskId = request.query.get('id');
     const organizationId = request.query.get('organizationId');
 
-    let patchRequests = [];
+    const patchRequests: PatchOperation[] = []
 
-    for (let key in body) {
+    for (const key in body) {
         patchRequests.push({
             "op": "replace",
             "path": `/${key}`,
-            "value": body[key]
+            "value": body[key as keyof UpdateTaskInput]
         });
     }
 
     const taskContainer = getTasksContainer()
     const createdTask = await taskContainer
         .item(taskId, organizationId)
-        .patch(patchRequests)
+        .patch<Task>(patchRequests)
 
-    return { jsonBody: createdTask.resource, status: 200 };
+    return jsonResponse<Task>(createdTask.resource);
 };
 
 app.http('UpdateTask', {
