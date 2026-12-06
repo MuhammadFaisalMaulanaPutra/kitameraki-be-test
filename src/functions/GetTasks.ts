@@ -1,31 +1,63 @@
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { getTasksContainer } from "../lib/cosmos";
-import { Task } from "../types/task";
+import { PaginatedResponse, Task } from "../types/task";
 import { errorResponse, jsonResponse } from "../lib/http";
-import { validateTaskFilterQuery } from "../lib/validation";
-import { buildTaskQuerySpec } from "../lib/taskQuery";
+import { validateGetTasksQuery } from "../lib/validation";
+import { buildPaginatedTaskQuerySpec, buildTaskCountQuerySpec } from "../lib/taskQuery";
 
 export async function GetTasks(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
     context.log(`Http function processed request for url "${request.url}"`);
     
-    const queryValidation = validateTaskFilterQuery(request.query)
+    const queryValidation = validateGetTasksQuery(request.query)
     if (queryValidation.valid === false) {
         return errorResponse(queryValidation.error, 400)
     }
 
-    const filters = queryValidation.data
-    const querySpec = buildTaskQuerySpec(filters)
+    const queryParams = queryValidation.data;
+    const countQuerySpec = buildTaskCountQuerySpec(queryParams);
 
     try {
-        const taskContainer = getTasksContainer()
-        const result = await taskContainer.items
-            .query<Task>(querySpec, { partitionKey: filters.organizationId })
-            .fetchAll()
+        const taskContainer = getTasksContainer();
+        const countResult = await taskContainer.items
+            .query<number>(countQuerySpec, { partitionKey: queryParams.organizationId })
+            .fetchNext();
 
-        return jsonResponse<Task[]>(result.resources)
+        const total = countResult.resources[0] ?? 0;
+        const totalPages = total === 0 ? 0 : Math.ceil(total / queryParams.limit);
+        const offset = (queryParams.page - 1) * queryParams.limit;
+
+        if (total === 0 || offset >= total) {
+            return jsonResponse<PaginatedResponse<Task>>({
+                data: [],
+                pagination: {
+                    page: queryParams.page,
+                    limit: queryParams.limit,
+                    total,
+                    totalPages,
+                },
+            });
+        }
+
+        const dataQuerySpec = buildPaginatedTaskQuerySpec(queryParams);
+        const dataResult = await taskContainer.items
+            .query<Task>(dataQuerySpec, {
+                partitionKey: queryParams.organizationId,
+                maxItemCount: queryParams.limit,
+            })
+            .fetchNext();
+
+        return jsonResponse<PaginatedResponse<Task>>({
+            data: dataResult.resources,
+            pagination: {
+                page: queryParams.page,
+                limit: queryParams.limit,
+                total,
+                totalPages,
+            },
+        });
     } catch (error: unknown) {
-        context.error("Failed to fetch tasks:", error)
-        return errorResponse("Internal server error", 500)
+        context.error("Failed to fetch tasks:", error);
+        return errorResponse("Internal server error", 500);
     }
 };
 

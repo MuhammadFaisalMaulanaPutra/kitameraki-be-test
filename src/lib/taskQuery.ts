@@ -1,15 +1,15 @@
 import { SqlParameter, SqlQuerySpec } from "@azure/cosmos";
-import { TaskFilterParams } from "../types/task";
+import { GetTaskQueryParams, TaskFilterParams } from "../types/task";
 
-export function buildTaskQuerySpec(filters: TaskFilterParams): SqlQuerySpec {
-    const conditions: string[] = ["c.organizationId = @organizationId"]
+function buildFilterClauses(filters: TaskFilterParams): { whereClause: string; parameters: SqlParameter[] } {
+    const conditions: string[] = ["c.organizationId = @organizationId"];
     const parameters: SqlParameter[] = [
         { name: "@organizationId", value: filters.organizationId },
-    ]
+    ];
 
     if (filters.search !== undefined) {
-        conditions.push("CONTAINS(c.title, @search, true)")
-        parameters.push({ name: "@search", value: filters.search })
+        conditions.push("CONTAINS(c.title, @search, true)");
+        parameters.push({ name: "@search", value: filters.search });
     }
 
     if (filters.status !== undefined) {
@@ -31,7 +31,39 @@ export function buildTaskQuerySpec(filters: TaskFilterParams): SqlQuerySpec {
     }
 
     return {
-        query: `SELECT * FROM c WHERE ${conditions.join(" AND ")}`,
+        whereClause: conditions.join(" AND "),
         parameters,
+    };
+}
+
+export function buildTaskQuerySpec(filters: TaskFilterParams): SqlQuerySpec {
+    const { whereClause, parameters } = buildFilterClauses(filters);
+
+    return {
+        query: `SELECT * FROM c WHERE ${whereClause}`,
+        parameters,
+    };
+}
+
+export function buildTaskCountQuerySpec(filters: TaskFilterParams): SqlQuerySpec {
+    const { whereClause, parameters } = buildFilterClauses(filters);
+
+    return {
+        query: `SELECT VALUE COUNT(1) FROM c WHERE ${whereClause}`,
+        parameters,
+    };
+}
+
+export function buildPaginatedTaskQuerySpec(params: GetTaskQueryParams): SqlQuerySpec {
+    const { whereClause, parameters } = buildFilterClauses(params);
+    const offset = (params.page - 1) * params.limit;
+
+    return {
+        query: `SELECT * FROM c WHERE ${whereClause} ORDER BY c._ts DESC OFFSET @offset LIMIT @limit`,
+        parameters: [
+            ...parameters,
+            { name: "@offset", value: offset },
+            { name: "@limit", value: params.limit },
+        ],
     };
 }

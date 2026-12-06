@@ -1,4 +1,4 @@
-import { Task, TaskFilterParams, TaskPriority, TaskStatus, UpdateTaskInput } from "../types/task";
+import { GetTaskQueryParams, Task, TaskFilterParams, TaskPriority, TaskStatus, UpdateTaskInput } from "../types/task";
 
 export type ValidationResult<T> =
     | { valid: true; data: T }
@@ -348,4 +348,69 @@ export function validateTaskFilterQuery(query: URLSearchParams): ValidationResul
     }
 
     return { valid: true, data: filters };
+}
+
+const DEFAULT_PAGE = 1;
+const DEFAULT_LIMIT = 10;
+const MAX_LIMIT = 100;
+
+function parsePositiveIntParam(
+    value: string | null,
+    paramName: string,
+    defaultValue: number
+): ValidationResult<number> {
+    if (value === null) {
+        return { valid: true, data: defaultValue };
+    }
+
+    const trimmed = value.trim();
+    if (trimmed.length === 0) {
+        return { valid: false, error: `${paramName} query parameter cannot be empty` };
+    }
+
+    if (!/^\d+$/.test(trimmed)) {
+        return { valid: false, error: `${paramName} must be a positive integer` };
+    }
+
+    const parsed = Number(trimmed);
+    if (!Number.isSafeInteger(parsed) || parsed < 1) {
+        return { valid: false, error: `${paramName} must be a positive integer` };
+    }
+
+    return { valid: true, data: parsed };
+}
+
+export function validateGetTasksQuery(query: URLSearchParams): ValidationResult<GetTaskQueryParams> {
+    const filterResult = validateTaskFilterQuery(query);
+    if (filterResult.valid === false) {
+        return { valid: false, error: filterResult.error };
+    }
+
+    const pageResult = parsePositiveIntParam(query.get("page"), "page", DEFAULT_PAGE);
+    if (pageResult.valid === false) {
+        return { valid: false, error: pageResult.error };
+    }
+
+    const limitResult = parsePositiveIntParam(query.get("limit"), "limit", DEFAULT_LIMIT);
+    if (limitResult.valid === false) {
+        return { valid: false, error: limitResult.error };
+    }
+
+    if (limitResult.data > MAX_LIMIT) {
+        return { valid: false, error: `limit must be at most ${MAX_LIMIT}` };
+    }
+
+    const offset = (pageResult.data - 1) * limitResult.data;
+    if (!Number.isSafeInteger(offset)) {
+        return { valid: false, error: "page is too large" };
+    }
+
+    return {
+        valid: true,
+        data: {
+            ...filterResult.data,
+            page: pageResult.data,
+            limit: limitResult.data,
+        },
+    };
 }
