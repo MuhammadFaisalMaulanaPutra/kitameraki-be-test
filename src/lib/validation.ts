@@ -1,4 +1,4 @@
-import { Task, TaskPriority, TaskStatus, UpdateTaskInput } from "../types/task";
+import { Task, TaskFilterParams, TaskPriority, TaskStatus, UpdateTaskInput } from "../types/task";
 
 export type ValidationResult<T> =
     | { valid: true; data: T }
@@ -265,4 +265,87 @@ export function validateUuidParam(value: string | null, paramName: string): Vali
     }
 
     return { valid: true, data: trimmed };
+}
+
+const MAX_SEARCH_LENGTH = 100
+const MAX_TAG_LENGTH = 50
+const MAX_FILTER_TAGS = 20
+
+export function validateTaskFilterQuery(query: URLSearchParams): ValidationResult<TaskFilterParams> {
+    const organizationIdResult = validateUuidParam(query.get("organizationId"), "organizationId");
+    if (organizationIdResult.valid === false) {
+        return { valid: false, error: organizationIdResult.error };
+    }
+
+    const filters: TaskFilterParams = {
+        organizationId: organizationIdResult.data,
+    };
+
+    const rawSearch = query.get("search");
+    if (rawSearch !== null) {
+        const trimmedSearch = rawSearch.trim();
+        if (trimmedSearch.length === 0) {
+            return { valid: false, error: "search query parameter cannot be empty" };
+        }
+        if (trimmedSearch.length > MAX_SEARCH_LENGTH) {
+            return { valid: false, error: `search query parameter must be at most ${MAX_SEARCH_LENGTH} characters` };
+        }
+        filters.search = trimmedSearch;
+    }
+
+    const rawStatus = query.get("status");
+    if (rawStatus !== null) {
+        const trimmedStatus = rawStatus.trim();
+        if (trimmedStatus.length === 0) {
+            return { valid: false, error: "status query parameter cannot be empty" };
+        }
+        if (!isTaskStatus(trimmedStatus)) {
+            return { valid: false, error: "status must be one of: todo, in-progress, completed" };
+        }
+        filters.status = trimmedStatus;
+    }
+
+    const rawPriority = query.get("priority");
+    if (rawPriority !== null) {
+        const trimmedPriority = rawPriority.trim();
+        if (trimmedPriority.length === 0) {
+            return { valid: false, error: "priority query parameter cannot be empty" };
+        }
+        if (!isTaskPriority(trimmedPriority)) {
+            return { valid: false, error: "priority must be one of: low, medium, high" };
+        }
+        filters.priority = trimmedPriority;
+    }
+
+    const rawTags = query.get("tags");
+    if (rawTags !== null) {
+        const trimmedTags = rawTags.trim();
+        if (trimmedTags.length === 0) {
+            return { valid: false, error: "tags query parameter cannot be empty" };
+        }
+
+        const parsedTags = rawTags.split(",").map((tag) => tag.trim());
+        const seenTags = new Set<string>();
+
+        for (const tag of parsedTags) {
+            if (tag.length === 0) {
+                return { valid: false, error: "tags must not contain empty values" };
+            }
+            if (tag.length > MAX_TAG_LENGTH) {
+                return { valid: false, error: `each tag must be at most ${MAX_TAG_LENGTH} characters` };
+            }
+            if (seenTags.has(tag)) {
+                return { valid: false, error: `tags must not contain duplicate values: ${tag}` };
+            }
+            seenTags.add(tag);
+        }
+
+        if (parsedTags.length > MAX_FILTER_TAGS) {
+            return { valid: false, error: `tags filter supports at most ${MAX_FILTER_TAGS} tags` };
+        }
+
+        filters.tags = parsedTags;
+    }
+
+    return { valid: true, data: filters };
 }

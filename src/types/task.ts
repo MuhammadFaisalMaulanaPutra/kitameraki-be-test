@@ -14,3 +14,11 @@ export interface Task {
 }
 
 export type UpdateTaskInput = Partial<Omit<Task, "id" | "organizationId">>;
+
+export interface TaskFilterParams {
+    organizationId: string;
+    search?: string;
+    status?: TaskStatus;
+    priority?: TaskPriority;
+    tags?: string[];
+}
