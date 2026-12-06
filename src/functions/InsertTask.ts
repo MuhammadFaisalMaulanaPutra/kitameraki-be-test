@@ -1,13 +1,12 @@
-import { CosmosClient } from "@azure/cosmos";
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
+import { getTasksContainer } from "../lib/cosmos";
 
 export async function InsertTask(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
     const body = await request.json();
 
-    const client = new CosmosClient("this is a connection string");
-    const createdTask = await client.database("TaskApp")
-        .container("Tasks")
-        .items.create(body);
+    const taskContainer = getTasksContainer()
+    const createdTask = await taskContainer
+        .items.create(body)
 
     return { jsonBody: createdTask.resource, status: 200 };
 };

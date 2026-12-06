@@ -1,5 +1,5 @@
-import { CosmosClient } from "@azure/cosmos";
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
+import { getTasksContainer } from "../lib/cosmos";
 
 export async function GetTask(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
     context.log(`Http function processed request for url "${request.url}"`);
@@ -7,11 +7,10 @@ export async function GetTask(request: HttpRequest, context: InvocationContext):
     const taskId = request.query.get('id');
     const organizationId = request.query.get('organizationId');
 
-    const client = new CosmosClient("this is a connection string");
-    const task = await client.database("TaskApp")
-        .container("Tasks")
+    const taskContainer = getTasksContainer()
+    const task = await taskContainer
         .item(taskId, organizationId)
-        .read();
+        .read()
 
     return { jsonBody: task.resource, status: 200 };
 };
