@@ -29,3 +29,23 @@ export function getTasksContainer(): Container {
     const containerName = process.env.COSMOS_DB_TASKS_CONTAINER_NAME?.trim() || "Tasks"
     return getDatabase().container(containerName)
 }
+
+export function getCosmosErrorCode(error: unknown): number | undefined {
+    if (typeof error !== "object" || error === null || !("code" in error)) {
+        return undefined;
+    }
+
+    const code = error.code;
+    if (typeof code === "number") {
+        return Number.isInteger(code) ? code : undefined;
+    }
+
+    if (typeof code === "string") {
+        const trimmed = code.trim();
+        if (/^\d+$/.test(trimmed)) {
+            return Number(trimmed);
+        }
+    }
+
+    return undefined;
+}

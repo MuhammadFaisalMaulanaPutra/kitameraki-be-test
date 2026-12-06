@@ -1,13 +1,24 @@
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
-import { getTasksContainer } from "../lib/cosmos";
+import { getCosmosErrorCode, getTasksContainer } from "../lib/cosmos";
 import { Task, UpdateTaskInput } from "../types/task";
 import { PatchOperation } from "@azure/cosmos";
 import { errorResponse, jsonResponse } from "../lib/http";
-import { validateUpdateTask } from "../lib/validation";
+import { validateUpdateTask, validateUuidParam } from "../lib/validation";
 
 export async function UpdateTask(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
-    const taskId = request.query.get('id');
-    const organizationId = request.query.get('organizationId');
+    const taskIdValidation = validateUuidParam(request.query.get("id"), "id")
+    if (taskIdValidation.valid === false) {
+        return errorResponse(taskIdValidation.error, 400)
+    }
+
+    const organizationIdValidation = validateUuidParam(
+        request.query.get("organizationId"),
+        "organizationId"
+    )
+
+    if (organizationIdValidation.valid === false) {
+        return errorResponse(organizationIdValidation.error, 400)
+    }
 
     let rawBody: unknown
     try {
@@ -26,18 +37,31 @@ export async function UpdateTask(request: HttpRequest, context: InvocationContex
 
     for (const key of Object.keys(validatedBody)) {
         patchRequests.push({
-            "op": "replace",
+            "op": "set",
             "path": `/${key}`,
             "value": validatedBody[key as keyof UpdateTaskInput]
         });
     }
 
-    const taskContainer = getTasksContainer()
-    const createdTask = await taskContainer
-        .item(taskId, organizationId)
-        .patch<Task>(patchRequests)
+    try {
+        const taskContainer = getTasksContainer()
+        const updatedTask = await taskContainer
+            .item(taskIdValidation.data, organizationIdValidation.data)
+            .patch<Task>(patchRequests)
+        
+        if (!updatedTask.resource) {
+            return errorResponse("Task not found", 404)
+        }
 
-    return jsonResponse<Task>(createdTask.resource);
+        return jsonResponse<Task>(updatedTask.resource)
+    } catch (error: unknown) {
+        if (getCosmosErrorCode(error) === 404) {
+            return errorResponse("Task not found", 404)
+        }
+
+        context.error("Failed to update task:", error)
+        return errorResponse("Internal server error", 500)
+    }
 };
 
 app.http('UpdateTask', {

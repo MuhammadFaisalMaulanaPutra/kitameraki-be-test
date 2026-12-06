@@ -249,3 +249,20 @@ export function validateBulkDeleteIds(value: unknown): ValidationResult<string[]
 
     return { valid: true, data: ids };
 }
+
+export function validateUuidParam(value: string | null, paramName: string): ValidationResult<string> {
+    if (value === null) {
+        return { valid: false, error: `${paramName} query parameter is required` };
+    }
+
+    const trimmed = value.trim();
+    if (trimmed.length === 0) {
+        return { valid: false, error: `${paramName} query parameter cannot be empty` };
+    }
+
+    if (!isUuid(trimmed)) {
+        return { valid: false, error: `${paramName} must be a valid UUID` };
+    }
+
+    return { valid: true, data: trimmed };
+}
