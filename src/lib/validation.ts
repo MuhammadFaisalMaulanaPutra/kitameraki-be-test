@@ -1,0 +1,251 @@
+import { Task, TaskPriority, TaskStatus, UpdateTaskInput } from "../types/task";
+
+export type ValidationResult<T> =
+    | { valid: true; data: T }
+    | { valid: false; error: string };
+
+const TASK_PRIORITIES: readonly TaskPriority[] = ["low", "medium", "high"];
+const TASK_STATUSES: readonly TaskStatus[] = ["todo", "in-progress", "completed"];
+
+const CREATE_ALLOWED_KEYS: ReadonlySet<string> = new Set([
+    "id",
+    "organizationId",
+    "title",
+    "description",
+    "dueDate",
+    "priority",
+    "status",
+    "tags",
+]);
+
+const UPDATE_ALLOWED_KEYS: ReadonlySet<string> = new Set([
+    "title",
+    "description",
+    "dueDate",
+    "priority",
+    "status",
+    "tags",
+]);
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ISO_DATETIME_REGEX = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|([+-])(\d{2}):(\d{2}))$/i;
+
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        return false;
+    }
+
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+}
+
+export function isUuid(value: unknown): value is string {
+    return typeof value === "string" && UUID_REGEX.test(value);
+}
+
+export function isIsoDateTime(value: unknown): value is string {
+    if (typeof value !== "string") {
+        return false;
+    }
+
+    const match = ISO_DATETIME_REGEX.exec(value);
+    if (!match) {
+        return false;
+    }
+
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const hour = Number(match[4]);
+    const minute = Number(match[5]);
+    const second = Number(match[6]);
+    const offsetHour = match[8] !== undefined ? Number(match[8]) : 0;
+    const offsetMinute = match[9] !== undefined ? Number(match[9]) : 0;
+
+    if (offsetHour > 23 || offsetMinute > 59) {
+        return false;
+    }
+
+    const utcDate = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+    const isValidCalendarAndClock =
+        utcDate.getUTCFullYear() === year &&
+        utcDate.getUTCMonth() === month - 1 &&
+        utcDate.getUTCDate() === day &&
+        utcDate.getUTCHours() === hour &&
+        utcDate.getUTCMinutes() === minute &&
+        utcDate.getUTCSeconds() === second;
+
+    return isValidCalendarAndClock && !Number.isNaN(Date.parse(value));
+}
+
+function isTaskPriority(value: unknown): value is TaskPriority {
+    return typeof value === "string" && TASK_PRIORITIES.some((item) => item === value);
+}
+
+function isTaskStatus(value: unknown): value is TaskStatus {
+    return typeof value === "string" && TASK_STATUSES.some((item) => item === value);
+}
+
+function findUnknownKey(obj: Record<string, unknown>, allowedKeys: ReadonlySet<string>): string | null {
+    for (const key of Object.keys(obj)) {
+        if (!allowedKeys.has(key)) {
+            return key;
+        }
+    }
+    return null;
+}
+
+function validateMutableTaskFields(obj: Record<string, unknown>): ValidationResult<UpdateTaskInput> {
+    const data: UpdateTaskInput = {};
+
+    if ("title" in obj) {
+        if (typeof obj.title !== "string" || obj.title.trim().length === 0) {
+            return { valid: false, error: "title must be a non-empty string" };
+        }
+        if (obj.title.length > 100) {
+            return { valid: false, error: "title must be at most 100 characters" };
+        }
+        data.title = obj.title;
+    }
+
+    if ("description" in obj) {
+        if (typeof obj.description !== "string") {
+            return { valid: false, error: "description must be a string" };
+        }
+        if (obj.description.length > 1000) {
+            return { valid: false, error: "description must be at most 1000 characters" };
+        }
+        data.description = obj.description;
+    }
+
+    if ("dueDate" in obj) {
+        if (!isIsoDateTime(obj.dueDate)) {
+            return { valid: false, error: "dueDate must be a valid ISO 8601 date-time string" };
+        }
+        data.dueDate = obj.dueDate;
+    }
+
+    if ("priority" in obj) {
+        if (!isTaskPriority(obj.priority)) {
+            return { valid: false, error: "priority must be one of: low, medium, high" };
+        }
+        data.priority = obj.priority;
+    }
+
+    if ("status" in obj) {
+        if (!isTaskStatus(obj.status)) {
+            return { valid: false, error: "status must be one of: todo, in-progress, completed" };
+        }
+        data.status = obj.status;
+    }
+
+    if ("tags" in obj) {
+        if (!Array.isArray(obj.tags)) {
+            return { valid: false, error: "tags must be an array of strings" };
+        }
+        const validTags: string[] = [];
+        for (const tag of obj.tags) {
+            if (typeof tag !== "string") {
+                return { valid: false, error: "each tag must be a string" };
+            }
+            if (tag.length > 50) {
+                return { valid: false, error: "each tag must be at most 50 characters" };
+            }
+            validTags.push(tag);
+        }
+        data.tags = validTags;
+    }
+
+    return { valid: true, data };
+}
+
+export function validateCreateTask(value: unknown): ValidationResult<Task> {
+    if (!isPlainObject(value)) {
+        return { valid: false, error: "Request body must be a JSON object" };
+    }
+
+    const unknownKey = findUnknownKey(value, CREATE_ALLOWED_KEYS);
+    if (unknownKey) {
+        return { valid: false, error: `Unknown property: ${unknownKey}` };
+    }
+
+    if (!isUuid(value.id)) {
+        return { valid: false, error: "id is required and must be a valid UUID" };
+    }
+
+    if (!isUuid(value.organizationId)) {
+        return { valid: false, error: "organizationId is required and must be a valid UUID" };
+    }
+
+    const fieldsResult = validateMutableTaskFields(value);
+    if (fieldsResult.valid === false) {
+        return { valid: false, error: fieldsResult.error };
+    }
+
+    if (fieldsResult.data.title === undefined) {
+        return { valid: false, error: "title is required" };
+    }
+
+    if (fieldsResult.data.status === undefined) {
+        return { valid: false, error: "status is required" };
+    }
+
+    const task: Task = {
+        id: value.id,
+        organizationId: value.organizationId,
+        title: fieldsResult.data.title,
+        status: fieldsResult.data.status,
+    };
+
+    if (fieldsResult.data.description !== undefined) {
+        task.description = fieldsResult.data.description;
+    }
+    if (fieldsResult.data.dueDate !== undefined) {
+        task.dueDate = fieldsResult.data.dueDate;
+    }
+    if (fieldsResult.data.priority !== undefined) {
+        task.priority = fieldsResult.data.priority;
+    }
+    if (fieldsResult.data.tags !== undefined) {
+        task.tags = fieldsResult.data.tags;
+    }
+
+    return { valid: true, data: task };
+}
+
+export function validateUpdateTask(value: unknown): ValidationResult<UpdateTaskInput> {
+    if (!isPlainObject(value)) {
+        return { valid: false, error: "Request body must be a JSON object" };
+    }
+
+    if (Object.keys(value).length === 0) {
+        return { valid: false, error: "At least one field must be provided for update" };
+    }
+
+    if ("id" in value || "organizationId" in value) {
+        return { valid: false, error: "id and organizationId cannot be updated" };
+    }
+
+    const unknownKey = findUnknownKey(value, UPDATE_ALLOWED_KEYS);
+    if (unknownKey) {
+        return { valid: false, error: `Unknown property: ${unknownKey}` };
+    }
+
+    return validateMutableTaskFields(value);
+}
+
+export function validateBulkDeleteIds(value: unknown): ValidationResult<string[]> {
+    if (!Array.isArray(value) || value.length === 0) {
+        return { valid: false, error: "Request body must be a non-empty array of task IDs" };
+    }
+
+    const ids: string[] = [];
+    for (const item of value) {
+        if (!isUuid(item)) {
+            return { valid: false, error: "Every task ID must be a valid UUID" };
+        }
+        ids.push(item);
+    }
+
+    return { valid: true, data: ids };
+}

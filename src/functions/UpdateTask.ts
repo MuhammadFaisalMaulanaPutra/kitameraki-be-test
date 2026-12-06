@@ -2,20 +2,33 @@ import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/fu
 import { getTasksContainer } from "../lib/cosmos";
 import { Task, UpdateTaskInput } from "../types/task";
 import { PatchOperation } from "@azure/cosmos";
-import { jsonResponse } from "../lib/http";
+import { errorResponse, jsonResponse } from "../lib/http";
+import { validateUpdateTask } from "../lib/validation";
 
 export async function UpdateTask(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
-    const body = await request.json() as UpdateTaskInput;
     const taskId = request.query.get('id');
     const organizationId = request.query.get('organizationId');
 
+    let rawBody: unknown
+    try {
+        rawBody = await request.json()
+    } catch {
+        return errorResponse("Invalid JSON request body", 400)
+    }
+
+    const validation = validateUpdateTask(rawBody)
+    if (validation.valid === false) {
+        return errorResponse(validation.error, 400);
+    }
+
+    const validatedBody = validation.data
     const patchRequests: PatchOperation[] = []
 
-    for (const key in body) {
+    for (const key of Object.keys(validatedBody)) {
         patchRequests.push({
             "op": "replace",
             "path": `/${key}`,
-            "value": body[key as keyof UpdateTaskInput]
+            "value": validatedBody[key as keyof UpdateTaskInput]
         });
     }
 

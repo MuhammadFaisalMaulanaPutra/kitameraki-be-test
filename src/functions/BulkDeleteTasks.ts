@@ -1,14 +1,26 @@
 import { app, HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { getTasksContainer } from "../lib/cosmos";
-import { emptyResponse } from "../lib/http";
+import { emptyResponse, errorResponse } from "../lib/http";
+import { validateBulkDeleteIds } from "../lib/validation";
 
 export async function BulkDeleteTasks(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
     context.log(`Http function processed request for url "${request.url}"`);
-    const body = await request.json() as string[];
     const organizationId = request.query.get('organizationId');
 
+    let rawBody: unknown
+    try {
+        rawBody = await request.json()
+    } catch {
+        return errorResponse("Invalid JSON request body", 400)
+    }
+
+    const validation = validateBulkDeleteIds(rawBody)
+    if (validation.valid === false) {
+        return errorResponse(validation.error, 400)
+    }
+
     const taskContainer = getTasksContainer()
-    body.forEach(async element => {
+    validation.data.forEach(async element => {
         await taskContainer
             .item(element, organizationId)
             .delete()    
