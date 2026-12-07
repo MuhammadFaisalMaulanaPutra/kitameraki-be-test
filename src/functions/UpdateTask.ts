@@ -3,7 +3,8 @@ import { getCosmosErrorCode, getTasksContainer } from "../lib/cosmos";
 import { Task, UpdateTaskInput } from "../types/task";
 import { PatchOperation } from "@azure/cosmos";
 import { errorResponse, jsonResponse } from "../lib/http";
-import { validateUpdateTask, validateUuidParam } from "../lib/validation";
+import { validateCustomFieldsWithSettings, validateUpdateTask, validateUuidParam } from "../lib/validation";
+import { getOrganizationFormSettings } from "../lib/formSettings";
 
 export async function UpdateTask(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
     const taskIdValidation = validateUuidParam(request.query.get("id"), "id")
@@ -32,35 +33,68 @@ export async function UpdateTask(request: HttpRequest, context: InvocationContex
         return errorResponse(validation.error, 400);
     }
 
-    const validatedBody = validation.data
-    const patchRequests: PatchOperation[] = []
-
-    for (const key of Object.keys(validatedBody)) {
-        patchRequests.push({
-            "op": "set",
-            "path": `/${key}`,
-            "value": validatedBody[key as keyof UpdateTaskInput]
-        });
-    }
+    const taskId = taskIdValidation.data;
+    const organizationId = organizationIdValidation.data;
+    const validatedBody = validation.data;
 
     try {
-        const taskContainer = getTasksContainer()
-        const updatedTask = await taskContainer
-            .item(taskIdValidation.data, organizationIdValidation.data)
-            .patch<Task>(patchRequests)
-        
-        if (!updatedTask.resource) {
-            return errorResponse("Task not found", 404)
+        const taskContainer = getTasksContainer();
+        let mergedCustomFields: Record<string, string> | undefined;
+
+        if (validatedBody.customFields !== undefined) {
+            const formSettings = await getOrganizationFormSettings(organizationId);
+            const customFieldsValidation = validateCustomFieldsWithSettings(
+                validatedBody.customFields,
+                formSettings
+            );
+            if (customFieldsValidation.valid === false) {
+                return errorResponse(customFieldsValidation.error, 400);
+            }
+
+            const existingTask = await taskContainer.item(taskId, organizationId).read<Task>();
+            if (existingTask.statusCode === 404 || !existingTask.resource) {
+                return errorResponse("Task not found", 404);
+            }
+
+            mergedCustomFields = {
+                ...(existingTask.resource.customFields ?? {}),
+                ...customFieldsValidation.data,
+            };
         }
 
-        return jsonResponse<Task>(updatedTask.resource)
+        const patchRequests: PatchOperation[] = [];
+        for (const key of Object.keys(validatedBody)) {
+            if (key === "customFields" && mergedCustomFields !== undefined) {
+                patchRequests.push({
+                    op: "set",
+                    path: "/customFields",
+                    value: mergedCustomFields,
+                });
+            } else {
+                patchRequests.push({
+                    op: "set",
+                    path: `/${key}`,
+                    value: validatedBody[key as keyof UpdateTaskInput],
+                });
+            }
+        }
+
+        const updatedTask = await taskContainer
+            .item(taskId, organizationId)
+            .patch<Task>(patchRequests);
+
+        if (!updatedTask.resource) {
+            return errorResponse("Task not found", 404);
+        }
+
+        return jsonResponse<Task>(updatedTask.resource);
     } catch (error: unknown) {
         if (getCosmosErrorCode(error) === 404) {
-            return errorResponse("Task not found", 404)
+            return errorResponse("Task not found", 404);
         }
 
-        context.error("Failed to update task:", error)
-        return errorResponse("Internal server error", 500)
+        context.error("Failed to update task:", error);
+        return errorResponse("Internal server error", 500);
     }
 };
 

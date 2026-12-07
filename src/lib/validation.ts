@@ -1,4 +1,4 @@
-import { FormField, FormFieldColumn, FormFieldType, SaveFormSettingsInput } from "../types/formSettings";
+import { FormField, FormFieldColumn, FormFieldType, FormSettings, SaveFormSettingsInput } from "../types/formSettings";
 import { GetTaskQueryParams, Task, TaskFilterParams, TaskPriority, TaskStatus, UpdateTaskInput } from "../types/task";
 
 export type ValidationResult<T> =
@@ -17,6 +17,7 @@ const CREATE_ALLOWED_KEYS: ReadonlySet<string> = new Set([
     "priority",
     "status",
     "tags",
+    "customFields",
 ]);
 
 const UPDATE_ALLOWED_KEYS: ReadonlySet<string> = new Set([
@@ -26,6 +27,7 @@ const UPDATE_ALLOWED_KEYS: ReadonlySet<string> = new Set([
     "priority",
     "status",
     "tags",
+    "customFields",
 ]);
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -157,6 +159,14 @@ function validateMutableTaskFields(obj: Record<string, unknown>): ValidationResu
         data.tags = validTags;
     }
 
+    if ("customFields" in obj) {
+        const customFieldsResult = validateRawCustomFieldsShape(obj.customFields);
+        if (customFieldsResult.valid === false) {
+            return { valid: false, error: customFieldsResult.error };
+        }
+        data.customFields = customFieldsResult.data;
+    }
+
     return { valid: true, data };
 }
 
@@ -209,6 +219,9 @@ export function validateCreateTask(value: unknown): ValidationResult<Task> {
     }
     if (fieldsResult.data.tags !== undefined) {
         task.tags = fieldsResult.data.tags;
+    }
+    if (fieldsResult.data.customFields !== undefined) {
+        task.customFields = fieldsResult.data.customFields;
     }
 
     return { valid: true, data: task };
@@ -534,4 +547,123 @@ export function validateSaveFormSettings(value: unknown): ValidationResult<SaveF
         valid: true,
         data: { fields: validatedFields },
     };
+}
+
+const ISO_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MAX_CUSTOM_TEXT_LENGTH = 1000;
+const MAX_EMAIL_LENGTH = 254;
+
+export function isIsoDate(value: unknown): value is string {
+    if (typeof value !== "string") {
+        return false;
+    }
+
+    const match = ISO_DATE_REGEX.exec(value);
+    if (!match) {
+        return false;
+    }
+
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+
+    const utcDate = new Date(Date.UTC(year, month - 1, day));
+    return (
+        utcDate.getUTCFullYear() === year &&
+        utcDate.getUTCMonth() === month - 1 &&
+        utcDate.getUTCDate() === day
+    );
+}
+
+export function isEmail(value: unknown): value is string {
+    if (typeof value !== "string") {
+        return false;
+    }
+
+    return value.length <= MAX_EMAIL_LENGTH && EMAIL_REGEX.test(value);
+}
+
+function validateRawCustomFieldsShape(value: unknown): ValidationResult<Record<string, string>> {
+    if (!isPlainObject(value)) {
+        return { valid: false, error: "customFields must be a JSON object" };
+    }
+
+    const entries = Object.entries(value);
+    if (entries.length === 0) {
+        return { valid: false, error: "customFields must contain at least one field when provided" };
+    }
+
+    const result: Record<string, string> = {};
+    for (const [key, fieldValue] of entries) {
+        if (!FIELD_ID_REGEX.test(key)) {
+            return { valid: false, error: `Invalid custom field ID: ${key}` };
+        }
+        if (typeof fieldValue !== "string") {
+            return { valid: false, error: `customFields.${key} must be a string` };
+        }
+        result[key] = fieldValue;
+    }
+
+    return { valid: true, data: result };
+}
+
+export function validateCustomFieldsWithSettings(
+    customFields: Record<string, string>,
+    formSettings: FormSettings
+): ValidationResult<Record<string, string>> {
+    const fieldMap = new Map<string, FormField>();
+    for (const field of formSettings.fields) {
+        fieldMap.set(field.id, field);
+    }
+
+    const validated: Record<string, string> = {};
+
+    for (const [fieldId, rawValue] of Object.entries(customFields)) {
+        const fieldDef = fieldMap.get(fieldId);
+        if (!fieldDef) {
+            return { valid: false, error: `Unknown custom field: ${fieldId}` };
+        }
+
+        const trimmedValue = rawValue.trim();
+        if (trimmedValue.length === 0) {
+            return { valid: false, error: `Custom field '${fieldId}' cannot be empty` };
+        }
+
+        if (fieldDef.type === "text") {
+            if (trimmedValue.length > MAX_CUSTOM_TEXT_LENGTH) {
+                return {
+                    valid: false,
+                    error: `Custom field '${fieldId}' must be at most ${MAX_CUSTOM_TEXT_LENGTH} characters`,
+                };
+            }
+            validated[fieldId] = trimmedValue;
+        } else if (fieldDef.type === "date") {
+            if (!isIsoDate(trimmedValue)) {
+                return {
+                    valid: false,
+                    error: `Custom field '${fieldId}' must be a valid date (YYYY-MM-DD)`,
+                };
+            }
+            validated[fieldId] = trimmedValue;
+        } else if (fieldDef.type === "datetime") {
+            if (!isIsoDateTime(trimmedValue)) {
+                return {
+                    valid: false,
+                    error: `Custom field '${fieldId}' must be a valid ISO 8601 date-time string`,
+                };
+            }
+            validated[fieldId] = trimmedValue;
+        } else if (fieldDef.type === "email") {
+            if (!isEmail(trimmedValue)) {
+                return {
+                    valid: false,
+                    error: `Custom field '${fieldId}' must be a valid email address`,
+                };
+            }
+            validated[fieldId] = trimmedValue;
+        }
+    }
+
+    return { valid: true, data: validated };
 }

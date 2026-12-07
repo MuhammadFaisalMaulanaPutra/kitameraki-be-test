@@ -11,6 +11,7 @@ export interface Task {
     priority?: TaskPriority;
     status: TaskStatus;
     tags?: string[];
+    customFields?: Record<string, string>;
 }
 
 export type UpdateTaskInput = Partial<Omit<Task, "id" | "organizationId">>;
