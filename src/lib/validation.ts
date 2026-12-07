@@ -1,3 +1,4 @@
+import { FormField, FormFieldColumn, FormFieldType, SaveFormSettingsInput } from "../types/formSettings";
 import { GetTaskQueryParams, Task, TaskFilterParams, TaskPriority, TaskStatus, UpdateTaskInput } from "../types/task";
 
 export type ValidationResult<T> =
@@ -412,5 +413,125 @@ export function validateGetTasksQuery(query: URLSearchParams): ValidationResult<
             page: pageResult.data,
             limit: limitResult.data,
         },
+    };
+}
+
+const FORM_FIELD_TYPES: readonly FormFieldType[] = ["text", "date", "datetime", "email"];
+const FORM_SETTINGS_ALLOWED_KEYS: ReadonlySet<string> = new Set(["fields"]);
+const FORM_FIELD_ALLOWED_KEYS: ReadonlySet<string> = new Set([
+    "id",
+    "name",
+    "type",
+    "order",
+    "column",
+]);
+const FIELD_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
+const MAX_FIELD_NAME_LENGTH = 100;
+const MAX_FORM_FIELDS = 100;
+
+function isFormFieldType(value: unknown): value is FormFieldType {
+    return typeof value === "string" && FORM_FIELD_TYPES.some((item) => item === value);
+}
+
+function isFormFieldColumn(value: unknown): value is FormFieldColumn {
+    return value === 1 || value === 2;
+}
+
+export function validateSaveFormSettings(value: unknown): ValidationResult<SaveFormSettingsInput> {
+    if (!isPlainObject(value)) {
+        return { valid: false, error: "Request body must be a JSON object" };
+    }
+
+    const unknownRootKey = findUnknownKey(value, FORM_SETTINGS_ALLOWED_KEYS);
+    if (unknownRootKey) {
+        return { valid: false, error: `Unknown property: ${unknownRootKey}` };
+    }
+
+    if (!Array.isArray(value.fields)) {
+        return { valid: false, error: "fields is required and must be an array" };
+    }
+
+    if (value.fields.length > MAX_FORM_FIELDS) {
+        return { valid: false, error: `fields supports at most ${MAX_FORM_FIELDS} fields` };
+    }
+
+    const validatedFields: FormField[] = [];
+    const seenIds = new Set<string>();
+    const seenOrders = new Set<number>();
+
+    for (let index = 0; index < value.fields.length; index++) {
+        const rawField: unknown = value.fields[index];
+        if (!isPlainObject(rawField)) {
+            return { valid: false, error: `fields[${index}] must be an object` };
+        }
+
+        const unknownFieldKey = findUnknownKey(rawField, FORM_FIELD_ALLOWED_KEYS);
+        if (unknownFieldKey) {
+            return { valid: false, error: `Unknown property in fields[${index}]: ${unknownFieldKey}` };
+        }
+
+        if (typeof rawField.id !== "string") {
+            return { valid: false, error: `fields[${index}].id is required and must be a string` };
+        }
+        const trimmedId = rawField.id.trim();
+        if (!FIELD_ID_REGEX.test(trimmedId)) {
+            return {
+                valid: false,
+                error: `fields[${index}].id must be 1-64 characters (letters, numbers, underscore, or hyphen)`,
+            };
+        }
+        if (seenIds.has(trimmedId)) {
+            return { valid: false, error: `Duplicate field id: ${trimmedId}` };
+        }
+        seenIds.add(trimmedId);
+
+        if (typeof rawField.name !== "string") {
+            return { valid: false, error: `fields[${index}].name is required and must be a string` };
+        }
+        const trimmedName = rawField.name.trim();
+        if (trimmedName.length === 0) {
+            return { valid: false, error: `fields[${index}].name cannot be empty` };
+        }
+        if (trimmedName.length > MAX_FIELD_NAME_LENGTH) {
+            return {
+                valid: false,
+                error: `fields[${index}].name must be at most ${MAX_FIELD_NAME_LENGTH} characters`,
+            };
+        }
+
+        if (!isFormFieldType(rawField.type)) {
+            return {
+                valid: false,
+                error: `fields[${index}].type must be one of: text, date, datetime, email`,
+            };
+        }
+
+        if (typeof rawField.order !== "number" || !Number.isInteger(rawField.order) || rawField.order < 0) {
+            return {
+                valid: false,
+                error: `fields[${index}].order must be a non-negative integer`,
+            };
+        }
+        if (seenOrders.has(rawField.order)) {
+            return { valid: false, error: `Duplicate field order: ${rawField.order}` };
+        }
+        seenOrders.add(rawField.order);
+
+        if (!isFormFieldColumn(rawField.column)) {
+            return { valid: false, error: `fields[${index}].column must be 1 or 2` };
+        }
+
+        validatedFields.push({
+            id: trimmedId,
+            name: trimmedName,
+            type: rawField.type,
+            order: rawField.order,
+            column: rawField.column,
+        });
+    }
+
+    return {
+        valid: true,
+        data: { fields: validatedFields },
     };
 }

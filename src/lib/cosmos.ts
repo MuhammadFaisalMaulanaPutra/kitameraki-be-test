@@ -30,6 +30,11 @@ export function getTasksContainer(): Container {
     return getDatabase().container(containerName)
 }
 
+export function getFormSettingsContainer(): Container {
+    const containerName = process.env.COSMOS_DB_FORM_SETTINGS_CONTAINER_NAME?.trim() || "FormSettings";
+    return getDatabase().container(containerName);
+}
+
 export function getCosmosErrorCode(error: unknown): number | undefined {
     if (typeof error !== "object" || error === null || !("code" in error)) {
         return undefined;
