@@ -44,6 +44,14 @@
         "maxLength": 50
       },
       "description": "Tags associated with the task"
+    },
+     "customFields": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 1000
+      },
+      "description": "Custom field values keyed by form field ID"
     }
   },
   "required": ["id", "organizationId", "title", "status"],
